@@ -15,7 +15,11 @@ from PIL import Image
 from pytorch_lightning import seed_everything
 from pytorch_lightning.trainer import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint, Callback, LearningRateMonitor
-from pytorch_lightning.utilities.distributed import rank_zero_only
+try:
+    from pytorch_lightning.utilities.distributed import rank_zero_only
+except ImportError:
+    from pytorch_lightning.utilities.rank_zero import rank_zero_only
+
 from pytorch_lightning.utilities import rank_zero_info
 
 from ldm.data.base import Txt2ImgIterableBaseDataset
@@ -226,7 +230,7 @@ def get_parser(**parser_kwargs):
     return parser
 
 parser = get_parser()
-parser = Trainer.add_argparse_args(parser)
+# parser = Trainer.add_argparse_args(parser)
 
 opt, unknown = parser.parse_known_args()
 # import wandb
@@ -236,7 +240,7 @@ opt, unknown = parser.parse_known_args()
 #             reinit = True)
 def nondefault_trainer_args(opt):
     parser = argparse.ArgumentParser()
-    parser = Trainer.add_argparse_args(parser)
+    # parser = Trainer.add_argparse_args(parser)
     args = parser.parse_args([])
     return sorted(k for k in vars(args) if getattr(opt, k) != getattr(args, k))
 

@@ -25,6 +25,24 @@ def get_files(folder_path):
     return bmp_files_list  # 返回包含文件路径的列表
 
 
+def _infer_mvtec_anomaly_name(path):
+    # Infer "<object>+<defect>" from a path like ".../<object>/test/<defect>/xxx.png"
+    # or ".../<object>/ground_truth/<defect>/xxx_mask.png"
+    parts = path.split(os.sep)
+    if "test" in parts:
+        idx = parts.index("test")
+        if idx - 1 >= 0 and idx + 1 < len(parts):
+            return parts[idx - 1] + "+" + parts[idx + 1]
+    if "ground_truth" in parts:
+        idx = parts.index("ground_truth")
+        if idx - 1 >= 0 and idx + 1 < len(parts):
+            return parts[idx - 1] + "+" + parts[idx + 1]
+    # Fallback: use last two directory names if possible
+    if len(parts) >= 3:
+        return parts[-3] + "+" + parts[-2]
+    return "unknown+unknown"
+
+
 
 per_img_token_list = [
     'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת',
@@ -331,11 +349,7 @@ class MvtecDataset_singel_anomaly (Personalized_mvtec_encoder):
                 print(mask_filename)
                 continue
            
-            parts = img_filename.split(os.sep)
-            # 根据文件的绝对路径，获取物品种类和异常的种类
-            object = parts[7]  # 'bottle'
-            broken = parts[9]
-            anomaly_name = object + '+' + broken
+            anomaly_name = _infer_mvtec_anomaly_name(mask_filename)
 
             image = Image.open(img_filename)
             mask = Image.open(mask_filename).convert("L")
@@ -452,17 +466,24 @@ class MvtecDataset_singel_anomaly_validation (Personalized_mvtec_encoder):
             img_filename = img_filename.replace("/ground_truth/", "/train/")
 
            
-            parts = img_filename.split(os.sep)
-            # 根据文件的绝对路径，获取物品种类和异常的种类
-            object1 = parts[7]  # 'bottle'
-            broken = parts[9]
-            # 用 + 连接
-            anomaly_name = object1 + '+' + broken
+            anomaly_name = _infer_mvtec_anomaly_name(mask_filename)
 
-            # 修改img路径，自动导入正常的图像数据
-            parts[9] = "good"
-            # 重新拼接路径
-            img_filename = os.sep.join(parts)
+            # 修改img路径，自动导入正常的图像数据 (MVTec: good, BTAD: ok)
+            parts = img_filename.split(os.sep)
+            if "train" in parts:
+                idx = parts.index("train")
+                if idx + 1 < len(parts):
+                    if parts[idx + 1] not in ("good", "ok"):
+                        base = os.sep.join(parts[:idx + 1])
+                        good_dir = os.path.join(base, "good")
+                        ok_dir = os.path.join(base, "ok")
+                        if os.path.isdir(good_dir):
+                            parts[idx + 1] = "good"
+                        elif os.path.isdir(ok_dir):
+                            parts[idx + 1] = "ok"
+                        else:
+                            parts[idx + 1] = "good"
+                        img_filename = os.sep.join(parts)
 
             if not os.path.exists(img_filename):
                 print(mask_filename)

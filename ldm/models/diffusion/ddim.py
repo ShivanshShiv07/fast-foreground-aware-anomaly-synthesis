@@ -21,7 +21,7 @@ class DDIMSampler(object):
 
     def register_buffer(self, name, attr):
         if type(attr) == torch.Tensor:
-            if attr.device != torch.device("cuda"):
+            if torch.cuda.is_available() and attr.device != torch.device("cuda"):
                 attr = attr.to(torch.device("cuda"))
         setattr(self, name, attr)
 
@@ -241,13 +241,7 @@ class DDIMSampler(object):
         b, *_, device = *x.shape, x.device
 
         
-        if unconditional_conditioning is None or unconditional_guidance_scale == 1.:#执行这个
-
-            x_start_predicted = self.model.ReconstructiveSubNetwork(x,mask,t=t)
-            x_noisy_rec = self.model.q_sample(x_start=x_start_predicted, t=t)
-            # 这里前两个错了
-            x = x * (1 - mask) + x_noisy_rec * mask
-
+        if unconditional_conditioning is None or unconditional_guidance_scale == 1.:
             e_t = self.model.apply_model(x, t, c,mask=mask,weight_map=weight_map,**kwargs)
 
         else:

@@ -12,7 +12,10 @@ from contextlib import contextmanager
 from functools import partial
 from tqdm import tqdm
 from torchvision.utils import make_grid
-from pytorch_lightning.utilities.distributed import rank_zero_only
+try:
+    from pytorch_lightning.utilities.distributed import rank_zero_only
+except ImportError:
+    from pytorch_lightning.utilities.rank_zero import rank_zero_only
 from utils import Dilation2d
 
 from ldm.util import log_txt_as_img, exists, default, ismap, isimage, mean_flat, count_params, instantiate_from_config
@@ -23,6 +26,7 @@ from ldm.modules.diffusionmodules.util import make_beta_schedule, extract_into_t
 from ldm.models.diffusion.ddim import DDIMSampler
 from ldm.models.diffusion.plms import PLMSSampler
 from ldm.models.recon_net import FARM
+from ldm.xai_utils import XAISupervisor
 from torchvision.utils import save_image
 
 #from ldm.models.vit import VisionTransformer as VIT
@@ -119,7 +123,7 @@ class DDPM(pl.LightningModule):
         self.loss_type = loss_type
 
         self.learn_logvar = learn_logvar
-        self.logvar = torch.full(fill_value=logvar_init, size=(self.num_timesteps,),device='cuda')
+        self.logvar = torch.full(fill_value=logvar_init, size=(self.num_timesteps,))
         if self.learn_logvar:
             self.logvar = nn.Parameter(self.logvar, requires_grad=True)
 
@@ -2811,6 +2815,36 @@ class FAST(DDPM):
                 assert self.model.conditioning_key != 'hybrid'
                 tc = self.cond_ids[ts].to(cond.device)
                 cond = self.q_sample(x_start=cond, t=tc, noise=torch.randn_like(cond))
+
+            # --- XAI GUIDANCE START ---
+            # Calculate gradient to guide the image towards XAI constraints
+            # We want to minimize the XAI loss
+            if mask is not None: 
+                with torch.enable_grad():
+                    # Instantiate Supervisor (Efficiently - could be moved to __init__ if optimal, but fine here for now or lazily init)
+                    # Ideally, self.xai_supervisor should be initialized once.
+                    if not hasattr(self, 'xai_supervisor'):
+                        self.xai_supervisor = XAISupervisor(device=self.device)
+                        
+                    # Detach img to start a new computation graph leaf
+                    x_in = img.detach().requires_grad_(True)
+                    
+                    # Get prediction for x0
+                    x0_pred_xai = self.model_predictions(x_in, cond, ts, mask, clean_img=clean_img, clip_denoised=self.clip_denoised,
+                                                    quantize_denoised=quantize_denoised, embedding_position=embedding_position)
+                    
+                    # Calculate XAI Loss
+                    loss = self.xai_supervisor.compute_loss(x0_pred_xai, mask, clean_background_image=clean_img)
+                    
+                    # Compute gradients
+                    if loss.requires_grad:
+                        grad = torch.autograd.grad(loss, x_in)[0]
+                        
+                        # Apply guidance
+                        guidance_scale = 100.0 
+                        img = img - guidance_scale * grad
+                        
+            # --- XAI GUIDANCE END ---
 
             x0_pred = self.model_predictions(img, cond, ts, mask, clean_img=clean_img, clip_denoised=self.clip_denoised,
                                             quantize_denoised=quantize_denoised, embedding_position=embedding_position)

@@ -5,7 +5,6 @@ from ldm.data.personalized import per_img_token_list
 from transformers import CLIPTokenizer
 from functools import partial
 from ldm.models.vit import VisionTransformer as VIT
-from ldm.models.psp_encoder.encoders import psp_encoders
 import os
 from torchvision.utils import save_image
 DEFAULT_PLACEHOLDER_TOKEN = ["*"]
@@ -82,6 +81,8 @@ class EmbeddingManager(nn.Module):
         with open(name_anomaly_file,'r') as f:
             sample_anomaly_pairs=f.read().split('\n')
         for name in sample_anomaly_pairs:
+            if not name.strip():
+                continue
             for idx, placeholder_string in enumerate(placeholder_strings):
 
                 token = get_token_for_string(placeholder_string)
@@ -101,7 +102,8 @@ class EmbeddingManager(nn.Module):
                         torch.rand(size=(num_vectors_per_token, token_dim), requires_grad=True))
                 self.string_to_token_dict[placeholder_string] = token
                 self.string_to_param_dict[name] = token_params
-        self.string_to_param_dict=self.string_to_param_dict.cuda()
+        if torch.cuda.is_available():
+            self.string_to_param_dict = self.string_to_param_dict.cuda()
         # print(self.string_to_param_dict)
 
     def forward(
@@ -112,6 +114,7 @@ class EmbeddingManager(nn.Module):
             name=None,
             **kwargs
     ):
+        position = None
         img=cond_img
         b, n, device = *tokenized_text.shape, tokenized_text.device
        
@@ -176,7 +179,10 @@ class EmbeddingManager(nn.Module):
         tmp = ckpt['string_to_param']
         # for i in tmp.keys():
         #     tmp[i] = torch.cat([tmp[i], torch.zeros(4, 1280)], dim=0)
-        self.string_to_param_dict = tmp.cuda()
+        if torch.cuda.is_available():
+            self.string_to_param_dict = tmp.cuda()
+        else:
+            self.string_to_param_dict = tmp
         # self.string_to_param_dict = ckpt["string_to_param"]
 
     def get_embedding_norms_squared(self):
